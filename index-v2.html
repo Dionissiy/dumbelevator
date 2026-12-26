@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Freeride Nav 3D — GPS-трекинг райдера</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: rgba(15, 23, 42, 0.86);
+      --border: rgba(148, 163, 184, 0.24);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent2: #f97316;
+      --danger: #ef4444;
+      --ok: #22c55e;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+    }
+    #canvas-wrap { position: fixed; inset: 0; width: 100%; height: 100%; }
+
+    .topbar {
+      position: fixed; top: 10px; left: 10px; right: 10px; z-index: 10;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      pointer-events: none;
+    }
+    .pill {
+      pointer-events: auto;
+      background: var(--panel); backdrop-filter: blur(12px);
+      border: 1px solid var(--border); border-radius: 14px;
+      padding: 8px 12px; display: flex; align-items: center; gap: 8px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+    }
+    .title { font-weight: 700; font-size: 14px; letter-spacing: 0.2px; }
+    .badge {
+      font-size: 11px; padding: 2px 8px; border-radius: 999px;
+      background: rgba(56, 189, 248, 0.16); color: var(--accent); font-weight: 600;
+    }
+    .badge.live {
+      background: rgba(34, 197, 94, 0.22); color: #4ade80;
+    }
+
+    .controls {
+      position: fixed; top: 62px; left: 10px; z-index: 10;
+      display: flex; flex-direction: column; gap: 8px; max-width: calc(100vw - 20px);
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 6px; }
+    button {
+      appearance: none; border: 1px solid var(--border);
+      background: var(--panel); color: var(--text);
+      backdrop-filter: blur(12px);
+      border-radius: 12px; padding: 10px 13px; min-height: 42px;
+      font-size: 13px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px;
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+    button:active { transform: scale(0.97); }
+    button.active {
+      background: rgba(56, 189, 248, 0.24);
+      border-color: var(--accent); color: #e0f2fe;
+    }
+    button.gps.active {
+      background: rgba(34, 197, 94, 0.24);
+      border-color: var(--ok); color: #dcfce7;
+    }
+    button.warn.active {
+      background: rgba(249, 115, 22, 0.26);
+      border-color: var(--accent2); color: #ffedd5;
+    }
+
+    .bottom-panel {
+      position: fixed; bottom: 10px; left: 10px; right: 10px; z-index: 10;
+      background: var(--panel); backdrop-filter: blur(14px);
+      border: 1px solid var(--border); border-radius: 16px;
+      padding: 10px 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+    }
+    .stats {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+      margin-bottom: 8px; text-align: center;
+    }
+    .stat-box {
+      background: rgba(30, 41, 59, 0.55); border-radius: 10px; padding: 6px 4px;
+    }
+    .stat-val { font-size: 14px; font-weight: 700; color: var(--text); }
+    .stat-lbl { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+    #profile {
+      width: 100%; height: 64px; display: block;
+      background: rgba(15, 23, 42, 0.6); border-radius: 10px;
+    }
+    .legend {
+      display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px;
+      font-size: 11px; color: var(--muted);
+    }
+    .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 4px; }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+
+  <div class="topbar">
+    <div class="pill">
+      <span class="title">Freeride Nav 3D</span>
+      <span class="badge" id="status-badge">Режим 3D-склонов</span>
+    </div>
+    <div class="pill" id="coords-pill" style="font-size: 11px; color: var(--muted);">
+      Высота: — м
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="row" id="route-buttons">
+      <button class="active" data-route="north_couloir">Кулуар Северный</button>
+      <button data-route="ridge_line">Гребень Восточный</button>
+      <button data-route="forest_glade">Поляны и тропы</button>
+    </div>
+    <div class="row">
+      <button id="btn-gps" class="gps">📍 GPS-трекинг</button>
+      <button id="btn-sim" class="warn">▶ Спуск</button>
+      <button id="btn-cam">📷 Камера: Обзор</button>
+      <button id="btn-clear">✕ Сброс трека</button>
+      <button id="btn-gpx">⬇ GPX</button>
+    </div>
+  </div>
+
+  <div class="bottom-panel">
+    <div class="stats">
+      <div class="stat-box">
+        <div class="stat-val" id="st-alt">— м</div>
+        <div class="stat-lbl">Высота</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val" id="st-speed">0 км/ч</div>
+        <div class="stat-lbl">Скорость</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val" id="st-slope">—°</div>
+        <div class="stat-lbl">Уклон</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val" id="st-dist">0.00 км</div>
+        <div class="stat-lbl">Трек</div>
+      </div>
+    </div>
+    <canvas id="profile" width="600" height="64"></canvas>
+    <div class="legend">
+      <span><i class="dot" style="background:#38bdf8"></i>Фрирайд-линия</span>
+      <span><i class="dot" style="background:#a3e635"></i>Тропы / траверсы</span>
+      <span><i class="dot" style="background:#f97316"></i>Райдер (GPS)</span>
+      <span><i class="dot" style="background:#22c55e"></i>Пройденный трек</span>
+    </div>
+  </div>
+
+  <script>
+    const wrap = document.getElementById('canvas-wrap');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1120);
+    scene.fog = new THREE.FogExp2(0x0b1120, 0.0022);
+
+    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 1600);
+    camera.position.set(140, 125, 175);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    wrap.appendChild(renderer.domElement);
+
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.maxPolarAngle = Math.PI * 0.48;
+    controls.target.set(0, 25, 0);
+
+    const hemi = new THREE.HemisphereLight(0xe2e8f0, 0x1e293b, 0.85);
+    scene.add(hemi);
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.15);
+    dirLight.position.set(160, 220, 120);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(1024, 1024);
+    scene.add(dirLight);
+
+    function hash2(x, z) {
+      const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453123;
+      return s - Math.floor(s);
+    }
+    function valueNoise(x, z) {
+      const ix = Math.floor(x), iz = Math.floor(z);
+      const fx = x - ix, fz = z - iz;
+      const ux = fx * fx * (3 - 2 * fx), uz = fz * fz * (3 - 2 * fz);
+      const a = hash2(ix, iz), b = hash2(ix + 1, iz);
+      const c = hash2(ix, iz + 1), d = hash2(ix + 1, iz + 1);
+      return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+    }
+    function fbm(x, z) {
+      let val = 0, amp = 0.5, freq = 1;
+      for (let i = 0; i < 4; i++) {
+        val += amp * valueNoise(x * freq, z * freq);
+        freq *= 2.05;
+        amp *= 0.48;
+      }
+      return val;
+    }
+
+    const SIZE = 320, SEG = 160;
+    function getHeight(x, z) {
+      const nx = x / 95, nz = z / 95;
+      const ridge = Math.max(0, 1 - Math.abs(nx * 0.65 + nz * 0.45) * 1.15);
+      const peak = Math.exp(-((x + 35) ** 2 + (z + 40) ** 2) / 9500);
+      const base = fbm(nx + 3.1, nz + 7.4) * 58;
+      const couloir = Math.exp(-((x - z * 0.55) ** 2) / 420) * 18;
+      return Math.max(2, base + ridge * 46 + peak * 52 - couloir * 0.45);
+    }
+
+    const geo = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    const cLow = new THREE.Color(0x1e293b);
+    const cMid = new THREE.Color(0x475569);
+    const cHigh = new THREE.Color(0xe2e8f0);
+
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const y = getHeight(x, z);
+      pos.setY(i, y);
+
+      const t = Math.min(1, Math.max(0, (y - 5) / 110));
+      const col = new THREE.Color();
+      if (t < 0.55) col.lerpColors(cLow, cMid, t / 0.55);
+      else col.lerpColors(cMid, cHigh, (t - 0.55) / 0.45);
+      colors[i * 3] = col.r;
+      colors[i * 3 + 1] = col.g;
+      colors[i * 3 + 2] = col.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+
+    const terrain = new THREE.Mesh(
+      geo,
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0.05, flatShading: true })
+    );
+    terrain.receiveShadow = true;
+    scene.add(terrain);
+
+    // Contour lines
+    const contourGroup = new THREE.Group();
+    for (let h = 15; h <= 115; h += 12) {
+      const pts = [];
+      for (let a = 0; a <= Math.PI * 2; a += 0.08) {
+        let r = 10;
+        for (let step = 0; step < 140; step++) {
+          const px = Math.cos(a) * r, pz = Math.sin(a) * r;
+          if (Math.abs(px) > SIZE * 0.48 || Math.abs(pz) > SIZE * 0.48) break;
+          if (getHeight(px, pz) >= h) {
+            pts.push(new THREE.Vector3(px, h + 0.35, pz));
+            break;
+          }
+          r += 1.2;
+        }
+      }
+      if (pts.length > 6) {
+        contourGroup.add(new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(pts),
+          new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.22 })
+        ));
+      }
+    }
+    scene.add(contourGroup);
+
+    // Trails
+    [
+      [[-110, -90], [-70, -55], [-30, -25], [15, 5], [65, 35], [115, 70]],
+      [[-85, 80], [-45, 50], [-10, 25], [35, -10], [80, -45]]
+    ].forEach(raw => {
+      const curve = new THREE.CatmullRomCurve3(raw.map(([x, z]) => new THREE.Vector3(x, getHeight(x, z) + 0.6, z)));
+      scene.add(new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(curve.getPoints(60)),
+        new THREE.LineBasicMaterial({ color: 0xa3e635, transparent: true, opacity: 0.72 })
+      ));
+    });
+
+    const routesData = {
+      north_couloir: [[-55, -85], [-42, -55], [-28, -25], [-14, 5], [4, 38], [22, 72]],
+      ridge_line: [[-80, -60], [-52, -32], [-20, -8], [18, 16], [58, 42], [96, 68]],
+      forest_glade: [[25, -75], [12, -42], [-4, -10], [-22, 24], [-40, 58], [-58, 92]]
+    };
+
+    let activeRouteKey = 'north_couloir';
+    let routeLine = null;
+    let sampledPoints = [];
+    let progress = 0;
+    let simActive = false;
+    let gpsWatchId = null;
+    let gpsOrigin = null;
+    let gpsTrack3D = [];
+    let gpsTrackGeo = new THREE.BufferGeometry();
+    const gpsTrackLine = new THREE.Line(
+      gpsTrackGeo,
+      new THREE.LineBasicMaterial({ color: 0x22c55e, linewidth: 3 })
+    );
+    scene.add(gpsTrackLine);
+
+    let camMode = 0;
+
+    // Rider marker + glowing accuracy ring
+    const riderGroup = new THREE.Group();
+    const riderMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(2.6, 16, 16),
+      new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 0.5 })
+    );
+    const ringMesh = new THREE.Mesh(
+      new THREE.RingGeometry(3.8, 5.2, 24),
+      new THREE.MeshBasicMaterial({ color: 0x22c55e, side: THREE.DoubleSide, transparent: true, opacity: 0.65 })
+    );
+    ringMesh.rotation.x = -Math.PI / 2;
+    ringMesh.position.y = -1.2;
+    riderGroup.add(riderMesh);
+    riderGroup.add(ringMesh);
+    scene.add(riderGroup);
+
+    function buildRoute(key) {
+      activeRouteKey = key;
+      if (routeLine) scene.remove(routeLine);
+      const curve = new THREE.CatmullRomCurve3(
+        routesData[key].map(([x, z]) => new THREE.Vector3(x, getHeight(x, z) + 1.1, z))
+      );
+      sampledPoints = curve.getPoints(140);
+      routeLine = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(sampledPoints),
+        new THREE.LineBasicMaterial({ color: 0x38bdf8, linewidth: 3 })
+      );
+      scene.add(routeLine);
+      progress = 0;
+      if (!gpsWatchId) updateRiderSim(0);
+      drawProfile();
+    }
+
+    function haversineMeters(lat1, lon1, lat2, lon2) {
+      const R = 6371000;
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLon = (lon2 - lon1) * Math.PI / 180;
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+      return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    let lastGpsFix = null;
+    let totalGpsDist = 0;
+
+    function gpsToLocal3D(lat, lon) {
+      if (!gpsOrigin) gpsOrigin = { lat, lon };
+      // Scale real-world meters onto the 3D terrain around center (clamped to terrain bounds)
+      const dx = (lon - gpsOrigin.lon) * 111320 * Math.cos(gpsOrigin.lat * Math.PI / 180) * 0.25;
+      const dz = -(lat - gpsOrigin.lat) * 110540 * 0.25;
+      const x = Math.max(-SIZE * 0.45, Math.min(SIZE * 0.45, dx));
+      const z = Math.max(-SIZE * 0.45, Math.min(SIZE * 0.45, dz));
+      return new THREE.Vector3(x, getHeight(x, z) + 1.5, z);
+    }
+
+    function applyCameraFollow() {
+      if (camMode === 1) {
+        controls.target.lerp(riderGroup.position, 0.18);
+        camera.position.lerp(riderGroup.position.clone().add(new THREE.Vector3(38, 30, 38)), 0.12);
+      } else if (camMode === 2) {
+        controls.target.lerp(riderGroup.position, 0.22);
+        camera.position.lerp(riderGroup.position.clone().add(new THREE.Vector3(0, 120, 1)), 0.12);
+      }
+    }
+
+    function updateRiderSim(tVal) {
+      progress = Math.max(0, Math.min(1, tVal));
+      const idx = Math.min(sampledPoints.length - 1, Math.floor(progress * (sampledPoints.length - 1)));
+      const pt = sampledPoints[idx];
+      riderGroup.position.set(pt.x, pt.y + 1.4, pt.z);
+
+      const prev = sampledPoints[Math.max(0, idx - 1)];
+      const horiz = Math.max(0.1, Math.hypot(pt.x - prev.x, pt.z - prev.z));
+      const slopeDeg = Math.round(Math.abs(Math.atan2(pt.y - prev.y, horiz) * 180 / Math.PI));
+      const altMeters = Math.round(1450 + pt.y * 8);
+      let dist = 0;
+      for (let i = 1; i <= idx; i++) dist += sampledPoints[i - 1].distanceTo(sampledPoints[i]);
+
+      document.getElementById('st-alt').textContent = altMeters + ' м';
+      document.getElementById('st-speed').textContent = simActive ? '34 км/ч' : '0 км/ч';
+      document.getElementById('st-slope').textContent = slopeDeg + '°';
+      document.getElementById('st-dist').textContent = (dist * 0.012).toFixed(2) + ' км';
+      document.getElementById('coords-pill').textContent = `Высота: ${altMeters} м · Уклон: ${slopeDeg}°`;
+
+      applyCameraFollow();
+      drawProfile(idx);
+    }
+
+    const profCanvas = document.getElementById('profile');
+    const profCtx = profCanvas.getContext('2d');
+    function drawProfile(activeIdx = 0) {
+      const w = profCanvas.width = profCanvas.clientWidth * (window.devicePixelRatio || 1);
+      const h = profCanvas.height = profCanvas.clientHeight * (window.devicePixelRatio || 1);
+      profCtx.clearRect(0, 0, w, h);
+      if (!sampledPoints.length) return;
+      const minY = Math.min(...sampledPoints.map(p => p.y));
+      const maxY = Math.max(...sampledPoints.map(p => p.y)) + 2;
+      const span = Math.max(1, maxY - minY);
+
+      for (let i = 1; i < sampledPoints.length; i++) {
+        const p0 = sampledPoints[i - 1], p1 = sampledPoints[i];
+        const horiz = Math.max(0.1, Math.hypot(p1.x - p0.x, p1.z - p0.z));
+        const deg = Math.abs(Math.atan2(p1.y - p0.y, horiz) * 180 / Math.PI);
+        profCtx.beginPath();
+        profCtx.moveTo(((i - 1) / (sampledPoints.length - 1)) * w, h - ((p0.y - minY) / span) * (h * 0.78) - 6);
+        profCtx.lineTo((i / (sampledPoints.length - 1)) * w, h - ((p1.y - minY) / span) * (h * 0.78) - 6);
+        profCtx.strokeStyle = deg > 32 ? '#ef4444' : '#38bdf8';
+        profCtx.lineWidth = 3 * (window.devicePixelRatio || 1);
+        profCtx.stroke();
+      }
+      const rx = (activeIdx / (sampledPoints.length - 1)) * w;
+      const ry = h - ((sampledPoints[activeIdx].y - minY) / span) * (h * 0.78) - 6;
+      profCtx.beginPath();
+      profCtx.arc(rx, ry, 5 * (window.devicePixelRatio || 1), 0, Math.PI * 2);
+      profCtx.fillStyle = '#f97316';
+      profCtx.fill();
+    }
+
+    document.querySelectorAll('#route-buttons button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#route-buttons button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        buildRoute(btn.dataset.route);
+      });
+    });
+
+    const btnSim = document.getElementById('btn-sim');
+    btnSim.addEventListener('click', () => {
+      if (gpsWatchId !== null) stopGps();
+      simActive = !simActive;
+      btnSim.classList.toggle('active', simActive);
+      btnSim.textContent = simActive ? '⏸ Пауза' : '▶ Спуск';
+      document.getElementById('status-badge').textContent = simActive ? 'Симуляция спуска' : 'Режим 3D-склонов';
+      document.getElementById('status-badge').classList.remove('live');
+    });
+
+    const btnGps = document.getElementById('btn-gps');
+    const badge = document.getElementById('status-badge');
+
+    function stopGps() {
+      if (gpsWatchId !== null) {
+        navigator.geolocation.clearWatch(gpsWatchId);
+        gpsWatchId = null;
+      }
+      btnGps.classList.remove('active');
+      badge.classList.remove('live');
+      badge.textContent = 'Режим 3D-склонов';
+    }
+
+    btnGps.addEventListener('click', () => {
+      if (gpsWatchId !== null) { stopGps(); return; }
+      if (!navigator.geolocation) {
+        alert('GPS не поддерживается этим браузером.');
+        return;
+      }
+      simActive = false;
+      btnSim.classList.remove('active');
+      btnSim.textContent = '▶ Спуск';
+
+      btnGps.classList.add('active');
+      badge.textContent = 'Поиск GPS...';
+      gpsWatchId = navigator.geolocation.watchPosition(
+        pos => {
+          const { latitude, longitude, altitude, speed, accuracy } = pos.coords;
+          const pt3D = gpsToLocal3D(latitude, longitude);
+          riderGroup.position.copy(pt3D);
+
+          if (lastGpsFix) {
+            const d = haversineMeters(lastGpsFix.lat, lastGpsFix.lon, latitude, longitude);
+            if (d > 1.5) {
+              totalGpsDist += d;
+              gpsTrack3D.push(pt3D.clone());
+              gpsTrackGeo.setFromPoints(gpsTrack3D);
+            }
+          } else {
+            gpsTrack3D.push(pt3D.clone());
+            gpsTrackGeo.setFromPoints(gpsTrack3D);
+          }
+          lastGpsFix = { lat: latitude, lon: longitude };
+
+          const speedKmh = speed != null ? Math.round(speed * 3.6) : 0;
+          const altText = altitude != null ? Math.round(altitude) + ' м' : '— м';
+          document.getElementById('st-alt').textContent = altText;
+          document.getElementById('st-speed').textContent = speedKmh + ' км/ч';
+          document.getElementById('st-dist').textContent = (totalGpsDist / 1000).toFixed(2) + ' км';
+          document.getElementById('coords-pill').textContent = `${latitude.toFixed(5)}, ${longitude.toFixed(5)} (±${Math.round(accuracy)}м)`;
+          badge.textContent = 'GPS LIVE';
+          badge.classList.add('live');
+
+          applyCameraFollow();
+        },
+        err => {
+          badge.textContent = 'Ошибка GPS: ' + (err.code === 1 ? 'нет доступа' : 'сигнал');
+          btnGps.classList.remove('active');
+          badge.classList.remove('live');
+        },
+        { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 }
+      );
+    });
+
+    document.getElementById('btn-clear').addEventListener('click', () => {
+      gpsOrigin = null;
+      lastGpsFix = null;
+      totalGpsDist = 0;
+      gpsTrack3D = [];
+      gpsTrackGeo.setFromPoints([]);
+      document.getElementById('st-dist').textContent = '0.00 км';
+    });
+
+    const btnCam = document.getElementById('btn-cam');
+    const camLabels = ['📷 Камера: Обзор', '📷 Камера: За райдером', '📷 Камера: Сверху'];
+    btnCam.addEventListener('click', () => {
+      camMode = (camMode + 1) % 3;
+      btnCam.textContent = camLabels[camMode];
+    });
+
+    document.getElementById('btn-gpx').addEventListener('click', () => {
+      const pts = gpsTrack3D.length > 1 ? gpsTrack3D : sampledPoints;
+      const trkpts = pts.map(p => {
+        const ele = (1450 + p.y * 8).toFixed(1);
+        const lat = (43.66 + p.z * 0.0001).toFixed(6);
+        const lon = (40.26 + p.x * 0.00012).toFixed(6);
+        return `      <trkpt lat="${lat}" lon="${lon}"><ele>${ele}</ele></trkpt>`;
+      }).join('
+');
+      const gpx = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Freeride Nav 3D">
+  <trk>
+    <name>${activeRouteKey}</name>
+    <trkseg>
+${trkpts}
+    </trkseg>
+  </trk>
+</gpx>`;
+      const blob = new Blob([gpx], { type: 'application/gpx+xml' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${activeRouteKey}.gpx`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      drawProfile(Math.floor(progress * (sampledPoints.length - 1)));
+    });
+
+    buildRoute(activeRouteKey);
+
+    let lastTime = performance.now();
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      if (simActive) {
+        const nextP = progress + dt * 0.06;
+        updateRiderSim(nextP > 1 ? 0 : nextP);
+      }
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

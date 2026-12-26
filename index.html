@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Freeride Nav 3D — Горный рельеф и трекинг</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: rgba(15, 23, 42, 0.84);
+      --border: rgba(148, 163, 184, 0.22);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent2: #f97316;
+      --danger: #ef4444;
+      --ok: #22c55e;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+    }
+    #canvas-wrap { position: fixed; inset: 0; width: 100%; height: 100%; }
+
+    /* Top bar */
+    .topbar {
+      position: fixed; top: 10px; left: 10px; right: 10px; z-index: 10;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      pointer-events: none;
+    }
+    .pill {
+      pointer-events: auto;
+      background: var(--panel); backdrop-filter: blur(12px);
+      border: 1px solid var(--border); border-radius: 14px;
+      padding: 8px 12px; display: flex; align-items: center; gap: 8px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+    }
+    .title { font-weight: 700; font-size: 14px; letter-spacing: 0.2px; }
+    .badge {
+      font-size: 11px; padding: 2px 7px; border-radius: 999px;
+      background: rgba(56, 189, 248, 0.16); color: var(--accent); font-weight: 600;
+    }
+
+    /* Route selector & controls */
+    .controls {
+      position: fixed; top: 62px; left: 10px; z-index: 10;
+      display: flex; flex-direction: column; gap: 8px; max-width: calc(100vw - 20px);
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 6px; }
+    button {
+      appearance: none; border: 1px solid var(--border);
+      background: var(--panel); color: var(--text);
+      backdrop-filter: blur(12px);
+      border-radius: 12px; padding: 10px 13px; min-height: 42px;
+      font-size: 13px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px;
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+    button:active { transform: scale(0.97); }
+    button.active {
+      background: rgba(56, 189, 248, 0.24);
+      border-color: var(--accent); color: #e0f2fe;
+    }
+    button.warn.active {
+      background: rgba(249, 115, 22, 0.26);
+      border-color: var(--accent2); color: #ffedd5;
+    }
+
+    /* Telemetry & Elevation Profile */
+    .bottom-panel {
+      position: fixed; bottom: 10px; left: 10px; right: 10px; z-index: 10;
+      background: var(--panel); backdrop-filter: blur(14px);
+      border: 1px solid var(--border); border-radius: 16px;
+      padding: 10px 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+    }
+    .stats {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+      margin-bottom: 8px; text-align: center;
+    }
+    .stat-box {
+      background: rgba(30, 41, 59, 0.55); border-radius: 10px; padding: 6px 4px;
+    }
+    .stat-val { font-size: 14px; font-weight: 700; color: var(--text); }
+    .stat-lbl { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+    #profile {
+      width: 100%; height: 64px; display: block;
+      background: rgba(15, 23, 42, 0.6); border-radius: 10px;
+    }
+    .legend {
+      display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px;
+      font-size: 11px; color: var(--muted);
+    }
+    .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 4px; }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+
+  <div class="topbar">
+    <div class="pill">
+      <span class="title">Freeride Nav 3D</span>
+      <span class="badge" id="status-badge">Режим 3D-склонов</span>
+    </div>
+    <div class="pill" id="coords-pill" style="font-size: 11px; color: var(--muted);">
+      Высота: — м
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="row" id="route-buttons">
+      <button class="active" data-route="north_couloir">Кулуар Северный</button>
+      <button data-route="ridge_line">Гребень Восточный</button>
+      <button data-route="forest_glade">Поляны и тропы</button>
+    </div>
+    <div class="row">
+      <button id="btn-sim" class="warn">▶ Спуск</button>
+      <button id="btn-gps">📍 GPS</button>
+      <button id="btn-cam">📷 Камера: Обзор</button>
+      <button id="btn-gpx">⬇ GPX</button>
+    </div>
+  </div>
+
+  <div class="bottom-panel">
+    <div class="stats">
+      <div class="stat-box">
+        <div class="stat-val" id="st-alt">— м</div>
+        <div class="stat-lbl">Высота</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val" id="st-drop">— м</div>
+        <div class="stat-lbl">Перепад</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val" id="st-slope">—°</div>
+        <div class="stat-lbl">Уклон</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val" id="st-dist">— км</div>
+        <div class="stat-lbl">Дистанция</div>
+      </div>
+    </div>
+    <canvas id="profile" width="600" height="64"></canvas>
+    <div class="legend">
+      <span><i class="dot" style="background:#38bdf8"></i>Фрирайд-линия</span>
+      <span><i class="dot" style="background:#a3e635"></i>Тропы / траверсы</span>
+      <span><i class="dot" style="background:#f97316"></i>Райдер</span>
+      <span><i class="dot" style="background:#ef4444"></i>Крутой склон &gt;32°</span>
+    </div>
+  </div>
+
+  <script>
+    // Minimalist procedural 3D mountain terrain + trails + rider tracking
+    const wrap = document.getElementById('canvas-wrap');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1120);
+    scene.fog = new THREE.FogExp2(0x0b1120, 0.0022);
+
+    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 1600);
+    camera.position.set(140, 125, 175);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    wrap.appendChild(renderer.domElement);
+
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.maxPolarAngle = Math.PI * 0.48;
+    controls.target.set(0, 25, 0);
+
+    // Lighting for crisp minimalist slope shading
+    const hemi = new THREE.HemisphereLight(0xe2e8f0, 0x1e293b, 0.85);
+    scene.add(hemi);
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.15);
+    dirLight.position.set(160, 220, 120);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(1024, 1024);
+    scene.add(dirLight);
+
+    // Deterministic pseudo-noise height function
+    function hash2(x, z) {
+      const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453123;
+      return s - Math.floor(s);
+    }
+    function valueNoise(x, z) {
+      const ix = Math.floor(x), iz = Math.floor(z);
+      const fx = x - ix, fz = z - iz;
+      const ux = fx * fx * (3 - 2 * fx), uz = fz * fz * (3 - 2 * fz);
+      const a = hash2(ix, iz), b = hash2(ix + 1, iz);
+      const c = hash2(ix, iz + 1), d = hash2(ix + 1, iz + 1);
+      return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+    }
+    function fbm(x, z) {
+      let val = 0, amp = 0.5, freq = 1;
+      for (let i = 0; i < 4; i++) {
+        val += amp * valueNoise(x * freq, z * freq);
+        freq *= 2.05;
+        amp *= 0.48;
+      }
+      return val;
+    }
+
+    const SIZE = 320, SEG = 160;
+    function getHeight(x, z) {
+      const nx = x / 95, nz = z / 95;
+      const ridge = Math.max(0, 1 - Math.abs(nx * 0.65 + nz * 0.45) * 1.15);
+      const peak = Math.exp(-((x + 35) ** 2 + (z + 40) ** 2) / 9500);
+      const base = fbm(nx + 3.1, nz + 7.4) * 58;
+      const couloir = Math.exp(-((x - z * 0.55) ** 2) / 420) * 18;
+      return Math.max(2, base + ridge * 46 + peak * 52 - couloir * 0.45);
+    }
+
+    // Build minimalist shaded terrain mesh with vertex elevation tones
+    const geo = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    const cLow = new THREE.Color(0x1e293b);
+    const cMid = new THREE.Color(0x475569);
+    const cHigh = new THREE.Color(0xe2e8f0);
+
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const y = getHeight(x, z);
+      pos.setY(i, y);
+
+      const t = Math.min(1, Math.max(0, (y - 5) / 110));
+      const col = new THREE.Color();
+      if (t < 0.55) col.lerpColors(cLow, cMid, t / 0.55);
+      else col.lerpColors(cMid, cHigh, (t - 0.55) / 0.45);
+      colors[i * 3] = col.r;
+      colors[i * 3 + 1] = col.g;
+      colors[i * 3 + 2] = col.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+
+    const terrainMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.86,
+      metalness: 0.05,
+      flatShading: true
+    });
+    const terrain = new THREE.Mesh(geo, terrainMat);
+    terrain.receiveShadow = true;
+    scene.add(terrain);
+
+    // Subtle elevation contour lines
+    const contourGroup = new THREE.Group();
+    for (let h = 15; h <= 115; h += 12) {
+      const pts = [];
+      for (let a = 0; a <= Math.PI * 2; a += 0.08) {
+        let r = 10;
+        for (let step = 0; step < 140; step++) {
+          const px = Math.cos(a) * r;
+          const pz = Math.sin(a) * r;
+          if (Math.abs(px) > SIZE * 0.48 || Math.abs(pz) > SIZE * 0.48) break;
+          if (getHeight(px, pz) >= h) {
+            pts.push(new THREE.Vector3(px, h + 0.35, pz));
+            break;
+          }
+          r += 1.2;
+        }
+      }
+      if (pts.length > 6) {
+        const lGeo = new THREE.BufferGeometry().setFromPoints(pts);
+        const lMat = new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.22 });
+        contourGroup.add(new THREE.Line(lGeo, lMat));
+      }
+    }
+    scene.add(contourGroup);
+
+    // Existing mountain trails & traverse paths
+    const extraTrails = [
+      [[-110, -90], [-70, -55], [-30, -25], [15, 5], [65, 35], [115, 70]],
+      [[-85, 80], [-45, 50], [-10, 25], [35, -10], [80, -45]]
+    ];
+    extraTrails.forEach(raw => {
+      const curvePts = raw.map(([x, z]) => new THREE.Vector3(x, getHeight(x, z) + 0.6, z));
+      const curve = new THREE.CatmullRomCurve3(curvePts);
+      const tGeo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(60));
+      const tMat = new THREE.LineBasicMaterial({ color: 0xa3e635, transparent: true, opacity: 0.72 });
+      scene.add(new THREE.Line(tGeo, tMat));
+    });
+
+    // Freeride routes
+    const routesData = {
+      north_couloir: [[-55, -85], [-42, -55], [-28, -25], [-14, 5], [4, 38], [22, 72]],
+      ridge_line: [[-80, -60], [-52, -32], [-20, -8], [18, 16], [58, 42], [96, 68]],
+      forest_glade: [[25, -75], [12, -42], [-4, -10], [-22, 24], [-40, 58], [-58, 92]]
+    };
+
+    let activeRouteKey = 'north_couloir';
+    let routeLine = null;
+    let sampledPoints = [];
+    let progress = 0;
+    let simActive = false;
+    let gpsWatchId = null;
+    let camMode = 0; // 0: Overview, 1: Chase, 2: Top
+
+    // Rider marker
+    const riderMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(2.6, 16, 16),
+      new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 0.45 })
+    );
+    scene.add(riderMesh);
+
+    function buildRoute(key) {
+      activeRouteKey = key;
+      if (routeLine) scene.remove(routeLine);
+      const raw = routesData[key];
+      const ctrl = raw.map(([x, z]) => new THREE.Vector3(x, getHeight(x, z) + 1.1, z));
+      const curve = new THREE.CatmullRomCurve3(ctrl);
+      sampledPoints = curve.getPoints(140);
+
+      const rGeo = new THREE.BufferGeometry().setFromPoints(sampledPoints);
+      const rMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, linewidth: 3 });
+      routeLine = new THREE.Line(rGeo, rMat);
+      scene.add(routeLine);
+
+      progress = 0;
+      updateRider(0);
+      drawProfile();
+    }
+
+    function computeMetrics(idx) {
+      let dist = 0;
+      const baseAlt = sampledPoints[0].y;
+      for (let i = 1; i <= idx; i++) {
+        dist += sampledPoints[i - 1].distanceTo(sampledPoints[i]);
+      }
+      const cur = sampledPoints[idx];
+      const prev = sampledPoints[Math.max(0, idx - 1)];
+      const horiz = Math.max(0.1, Math.hypot(cur.x - prev.x, cur.z - prev.z));
+      const slopeDeg = Math.round(Math.abs(Math.atan2(cur.y - prev.y, horiz) * 180 / Math.PI));
+      const drop = Math.max(0, Math.round((baseAlt - cur.y) * 8));
+      const altMeters = Math.round(1450 + cur.y * 8);
+      return {
+        altMeters,
+        drop,
+        slopeDeg,
+        distKm: (dist * 0.012).toFixed(2)
+      };
+    }
+
+    function updateRider(tVal) {
+      progress = Math.max(0, Math.min(1, tVal));
+      const idx = Math.min(sampledPoints.length - 1, Math.floor(progress * (sampledPoints.length - 1)));
+      const pt = sampledPoints[idx];
+      riderMesh.position.set(pt.x, pt.y + 1.4, pt.z);
+
+      const m = computeMetrics(idx);
+      document.getElementById('st-alt').textContent = m.altMeters + ' м';
+      document.getElementById('st-drop').textContent = m.drop + ' м';
+      document.getElementById('st-slope').textContent = m.slopeDeg + '°';
+      document.getElementById('st-dist').textContent = m.distKm + ' км';
+      document.getElementById('coords-pill').textContent = `Высота: ${m.altMeters} м · Уклон: ${m.slopeDeg}°`;
+
+      if (camMode === 1) {
+        controls.target.lerp(riderMesh.position, 0.15);
+        const desiredCam = riderMesh.position.clone().add(new THREE.Vector3(38, 30, 38));
+        camera.position.lerp(desiredCam, 0.1);
+      } else if (camMode === 2) {
+        controls.target.lerp(riderMesh.position, 0.2);
+        const topCam = riderMesh.position.clone().add(new THREE.Vector3(0, 120, 1));
+        camera.position.lerp(topCam, 0.12);
+      }
+      drawProfile(idx);
+    }
+
+    const profCanvas = document.getElementById('profile');
+    const profCtx = profCanvas.getContext('2d');
+    function drawProfile(activeIdx = 0) {
+      const w = profCanvas.width = profCanvas.clientWidth * (window.devicePixelRatio || 1);
+      const h = profCanvas.height = profCanvas.clientHeight * (window.devicePixelRatio || 1);
+      profCtx.clearRect(0, 0, w, h);
+      if (!sampledPoints.length) return;
+
+      const minY = Math.min(...sampledPoints.map(p => p.y));
+      const maxY = Math.max(...sampledPoints.map(p => p.y)) + 2;
+      const span = Math.max(1, maxY - minY);
+
+      for (let i = 1; i < sampledPoints.length; i++) {
+        const p0 = sampledPoints[i - 1], p1 = sampledPoints[i];
+        const horiz = Math.max(0.1, Math.hypot(p1.x - p0.x, p1.z - p0.z));
+        const deg = Math.abs(Math.atan2(p1.y - p0.y, horiz) * 180 / Math.PI);
+
+        const x0 = ((i - 1) / (sampledPoints.length - 1)) * w;
+        const x1 = (i / (sampledPoints.length - 1)) * w;
+        const y0 = h - ((p0.y - minY) / span) * (h * 0.78) - 6;
+        const y1 = h - ((p1.y - minY) / span) * (h * 0.78) - 6;
+
+        profCtx.beginPath();
+        profCtx.moveTo(x0, y0);
+        profCtx.lineTo(x1, y1);
+        profCtx.strokeStyle = deg > 32 ? '#ef4444' : '#38bdf8';
+        profCtx.lineWidth = 3 * (window.devicePixelRatio || 1);
+        profCtx.stroke();
+      }
+
+      const rx = (activeIdx / (sampledPoints.length - 1)) * w;
+      const ry = h - ((sampledPoints[activeIdx].y - minY) / span) * (h * 0.78) - 6;
+      profCtx.beginPath();
+      profCtx.arc(rx, ry, 5 * (window.devicePixelRatio || 1), 0, Math.PI * 2);
+      profCtx.fillStyle = '#f97316';
+      profCtx.fill();
+    }
+
+    // Route buttons
+    document.querySelectorAll('#route-buttons button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#route-buttons button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        buildRoute(btn.dataset.route);
+      });
+    });
+
+    // Simulation button
+    const btnSim = document.getElementById('btn-sim');
+    btnSim.addEventListener('click', () => {
+      simActive = !simActive;
+      btnSim.classList.toggle('active', simActive);
+      btnSim.textContent = simActive ? '⏸ Пауза' : '▶ Спуск';
+      document.getElementById('status-badge').textContent = simActive ? 'Спуск активен' : 'Режим 3D-склонов';
+    });
+
+    // GPS button
+    const btnGps = document.getElementById('btn-gps');
+    btnGps.addEventListener('click', () => {
+      if (gpsWatchId !== null) {
+        navigator.geolocation.clearWatch(gpsWatchId);
+        gpsWatchId = null;
+        btnGps.classList.remove('active');
+        document.getElementById('status-badge').textContent = 'Режим 3D-склонов';
+        return;
+      }
+      if (!navigator.geolocation) {
+        alert('GPS не поддерживается в этом браузере.');
+        return;
+      }
+      btnGps.classList.add('active');
+      document.getElementById('status-badge').textContent = 'GPS поиск...';
+      gpsWatchId = navigator.geolocation.watchPosition(
+        pos => {
+          const lat = pos.coords.latitude;
+          const lon = pos.coords.longitude;
+          const alt = pos.coords.altitude ? Math.round(pos.coords.altitude) : '—';
+          document.getElementById('coords-pill').textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)} · ${alt} м`;
+          document.getElementById('status-badge').textContent = 'GPS активен';
+        },
+        err => {
+          document.getElementById('status-badge').textContent = 'Нет доступа к GPS';
+          btnGps.classList.remove('active');
+        },
+        { enableHighAccuracy: true, maximumAge: 1500, timeout: 10000 }
+      );
+    });
+
+    // Camera mode button
+    const btnCam = document.getElementById('btn-cam');
+    const camLabels = ['📷 Камера: Обзор', '📷 Камера: За райдером', '📷 Камера: Сверху'];
+    btnCam.addEventListener('click', () => {
+      camMode = (camMode + 1) % 3;
+      btnCam.textContent = camLabels[camMode];
+    });
+
+    // GPX export
+    document.getElementById('btn-gpx').addEventListener('click', () => {
+      const trkpts = sampledPoints.map(p => {
+        const ele = (1450 + p.y * 8).toFixed(1);
+        const lat = (43.66 + p.z * 0.0001).toFixed(6);
+        const lon = (40.26 + p.x * 0.00012).toFixed(6);
+        return `      <trkpt lat="${lat}" lon="${lon}"><ele>${ele}</ele></trkpt>`;
+      }).join('
+');
+      const gpx = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Freeride Nav 3D">
+  <trk>
+    <name>${activeRouteKey}</name>
+    <trkseg>
+${trkpts}
+    </trkseg>
+  </trk>
+</gpx>`;
+      const blob = new Blob([gpx], { type: 'application/gpx+xml' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${activeRouteKey}.gpx`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    // Resize handling
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      drawProfile(Math.floor(progress * (sampledPoints.length - 1)));
+    });
+
+    buildRoute(activeRouteKey);
+
+    let lastTime = performance.now();
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      if (simActive) {
+        const nextP = progress + dt * 0.06;
+        updateRider(nextP > 1 ? 0 : nextP);
+      }
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
